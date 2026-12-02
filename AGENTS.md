@@ -44,6 +44,8 @@ their own notes), and include it only if they confirm.
 This applies only to what gets committed; you can talk about their machines
 normally in conversation.
 
+Push only when the user asks: a push publishes the commits to GitHub.
+
 ## Do Not Modify
 
 - **`shell/init.sh`**: unless changing the loading mechanism itself.
