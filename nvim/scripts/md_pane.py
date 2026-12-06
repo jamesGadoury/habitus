@@ -5,10 +5,8 @@ Neovim. Started and driven by lua/md_pane.lua; standard library only.
 Protocol, one JSON object per line:
   stdin   {"cmd": "open", "url": U, "width": W, "height": H}
           {"cmd": "resize", "width": W, "height": H}
-          {"cmd": "redraw"}        re-announce the newest frame
           EOF                      shut down
-  stdout  {"event": "ready", "version": V}
-          {"event": "frame", "path": P}   a PNG of exactly W x H pixels
+  stdout  {"event": "frame", "path": P}   a PNG of the page at the newest width
           {"event": "error", "message": M}
 The URL arrives on stdin, not argv, because it carries the preview's session
 token and argv is visible to every local user through ps.
@@ -19,15 +17,20 @@ the browser. Frames come from Page.startScreencast, which only produces one
 when the page actually repaints; they are coalesced so a burst (smooth
 scrolling, a re-render) costs one PNG per FRAME_INTERVAL, not one per paint.
 
-Network lockdown, in layers so that one gap does not leak:
+Network lockdown, in layers:
   - Fetch interception fails every page request that is not to the preview's
     own origin, including raw-IP URLs that never touch the resolver;
   - a dead proxy catches what Fetch does not see (WebSockets, anything the
-    browser starts itself); loopback bypasses proxies implicitly;
+    browser starts itself);
   - resolver rules stop hostname lookups from ever reaching DNS;
   - WebRTC may only use the (dead) proxy, so it sends no UDP;
   - background services that phone home are switched off, and D-Bus is
     pointed nowhere.
+Most traffic meets two of these, but not all: a WebSocket to a raw IP
+address meets only the proxy, WebRTC only its policy, and a WebSocket to
+another port on this machine none, because loopback bypasses the proxy. The
+page's own CSP (connect-src 'self' in nvim/assets/index.html) also stops the
+WebSockets; CSP does not govern WebRTC.
 """
 
 import base64
@@ -169,7 +172,6 @@ class Pane:
         self.size = None
         self.pending = None  # newest undelivered frame (PNG bytes)
         self.last_emit = 0.0
-        self.last_path = None
         self.frame_no = 0
 
     # -- page setup ---------------------------------------------------------
@@ -185,7 +187,6 @@ class Pane:
         c.call("Page.enable", self.session)
         self.resize(width, height)
         c.call("Page.navigate", self.session, url=url)
-        emit(event="ready", version=c.call("Browser.getVersion")["product"])
 
     def resize(self, width, height):
         self.size = (width, height)
@@ -257,7 +258,6 @@ class Pane:
             os.remove(stale)
         self.pending = None
         self.last_emit = time.monotonic()
-        self.last_path = path
         emit(event="frame", path=path)
 
     def time_to_next_frame(self):
@@ -275,8 +275,6 @@ class Pane:
             size = (int(msg["width"]), int(msg["height"]))
             if size != self.size:
                 self.resize(*size)
-        elif cmd == "redraw" and self.last_path:
-            emit(event="frame", path=self.last_path)
 
     def run(self):
         stdin = sys.stdin.fileno()

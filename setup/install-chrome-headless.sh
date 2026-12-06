@@ -9,7 +9,7 @@
 #     the faces the preview page asks for (Noto Sans, a monospace, emoji);
 #   - Google's chrome-headless-shell build from Chrome for Testing, current
 #     Stable unless a version is given, into /opt/chrome-headless-shell;
-#   - where the kernel restricts unprivileged user namespaces (Ubuntu 23.10
+#   - where the kernel restricts unprivileged user namespaces (Ubuntu 24.04
 #     on), the AppArmor profile in apparmor/, without which Chrome's sandbox
 #     cannot start.
 #

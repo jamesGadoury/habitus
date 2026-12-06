@@ -25,7 +25,7 @@
 
       CSP does not govern WebRTC, so a script could still send data out over
       it. script-src therefore allows only the one inline module below, by
-      hash, never 'unsafe-inline': with allow_html on, a previewed file's raw
+      hash, never 'unsafe-inline': with allow_raw_html on, a previewed file's raw
       HTML (an <img onerror=...>, say) would otherwise run as script, able to
       read the session token and open a WebRTC connection. Any edit to that
       module changes its hash, and a stale hash blanks the preview with a CSP

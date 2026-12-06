@@ -12,15 +12,20 @@
 --
 -- Every frame is sent under one image id per Neovim, replacing the last, so
 -- the placeholder text only changes when the window's size does. Images live
--- in the terminal window that received them, so the newest frame is sent
--- again on FocusGained: that fires when a new tmux client attaches (another
--- ssh connection, a reopened terminal), whose terminal has never seen it.
+-- in the terminal window that received them, so a terminal that attaches
+-- later (another ssh connection, a reopened terminal) shows blank placeholders
+-- until the newest frame is sent again. That happens on FocusGained and, in
+-- tmux, when a client appears that was not attached before: tmux reports
+-- focus to a pane only when the pane goes from unfocused to focused, and a
+-- client attaching beside a focused one changes nothing.
 --
 -- Inside tmux the image commands need allow-passthrough on Neovim's pane, and
 -- "all" rather than "on": "on" drops them silently whenever the pane is not
 -- on screen (another tmux window), and the page keeps repainting regardless.
+-- "all" needs tmux 3.4; an older tmux gets "on" and a warning.
 -- Passthrough lets anything printed in the pane talk to the terminal, so the
--- previous value is put back when the preview closes or Neovim exits.
+-- pane's own setting is put back when the preview closes or Neovim exits
+-- normally. A Neovim that is killed leaves "all" behind.
 
 local M = {}
 
@@ -30,6 +35,7 @@ local SCRIPT = vim.fn.stdpath "config" .. "/scripts/md_pane.py"
 local CHROME = vim.env.MD_PANE_CHROME or "/opt/chrome-headless-shell/chrome-headless-shell"
 local INSTALLER = "setup/install-chrome-headless.sh"
 local STALE_DAYS = 45 -- warn when Chrome has not been updated for this long
+local CLIENT_POLL_MS = 2000 -- how often to ask tmux for its client list
 local PLACEHOLDER = vim.fn.nr2char(0x10EEEE)
 local HL = "MdPaneImage"
 
@@ -77,7 +83,8 @@ local DIACRITICS = {
 ---@field cols integer
 ---@field rows integer
 ---@field frame? string newest PNG, kept to resend
----@field passthrough? string tmux allow-passthrough value to restore
+---@field restore_passthrough? fun() puts tmux allow-passthrough back
+---@field clients? uv.uv_timer_t polls tmux for newly attached clients
 ---@field augroup integer
 ---@type MdPaneState?
 local state
@@ -108,6 +115,8 @@ end
 
 local function write(data)
   if vim.env.TMUX then data = "\27Ptmux;" .. data:gsub("\27", "\27\27") .. "\27\\" end
+  -- Where Neovim has it (0.12), its UI channel carries the bytes and the tty
+  -- handle below is not used.
   if vim.api.nvim_ui_send then return vim.api.nvim_ui_send(data) end
   local fd = tty()
   if not fd then
@@ -153,12 +162,65 @@ local function cell_size()
   return 10, 20
 end
 
-local function tmux_passthrough(value)
+--- Set allow-passthrough to "all" on our tmux pane.
+---@return fun()? restore puts the pane's own setting back; nil outside tmux
+local function tmux_passthrough_all()
   local pane = vim.env.TMUX_PANE
   if not (vim.env.TMUX and pane) then return nil end
-  local prev = vim.trim(vim.fn.system { "tmux", "show", "-pv", "-t", pane, "allow-passthrough" })
-  if value then vim.fn.system { "tmux", "set", "-p", "-t", pane, "allow-passthrough", value } end
-  return prev ~= "" and prev or "off"
+  ---@return string output, boolean ok
+  local function tmux(...)
+    local out = vim.fn.system { "tmux", ... }
+    return vim.trim(out), vim.v.shell_error == 0
+  end
+  -- Empty when the pane has no setting of its own and inherits the window's.
+  local own, shown = tmux("show", "-pv", "-t", pane, "allow-passthrough")
+  if not shown then own = "" end
+  local _, set = tmux("set", "-p", "-t", pane, "allow-passthrough", "all")
+  if not set then
+    tmux("set", "-p", "-t", pane, "allow-passthrough", "on")
+    vim.notify(
+      "md-pane: this tmux has no allow-passthrough all (needs 3.4); the preview "
+        .. "will miss updates made while its tmux window is in the background",
+      vim.log.levels.WARN
+    )
+  end
+  return function()
+    if own == "" then
+      -- Unset, not "off": an override here would mask a setting inherited later.
+      tmux("set", "-pu", "-t", pane, "allow-passthrough")
+    else
+      tmux("set", "-p", "-t", pane, "allow-passthrough", own)
+    end
+  end
+end
+
+--- Resend the frame when tmux lists a client it did not list before; see the
+--- header for why FocusGained does not cover this.
+---@return uv.uv_timer_t
+local function watch_clients(resend)
+  local seen ---@type table<string, true>?
+  -- The clients of the session tmux resolves our pane to. Where several
+  -- sessions share the window that is only one of them, so a client of
+  -- another can be missed, or resent to when tmux's choice changes.
+  local list = { "tmux", "list-clients", "-t", vim.env.TMUX_PANE, "-F", "#{client_name} #{client_created}" }
+  local timer = assert(vim.uv.new_timer())
+  timer:start(
+    0,
+    CLIENT_POLL_MS,
+    vim.schedule_wrap(function()
+      vim.system(list, { text = true, timeout = CLIENT_POLL_MS }, function(res)
+        if res.code ~= 0 then return end
+        local now, fresh = {}, false
+        for line in res.stdout:gmatch "[^\n]+" do
+          now[line] = true
+          if seen and not seen[line] then fresh = true end
+        end
+        seen = now
+        if fresh then vim.schedule(resend) end
+      end)
+    end)
+  )
+  return timer
 end
 
 -- Drawing ---------------------------------------------------------------------
@@ -218,7 +280,11 @@ function M.close()
   pcall(vim.api.nvim_del_augroup_by_id, s.augroup)
   if s.job then pcall(vim.fn.jobstop, s.job) end
   graphics(("a=d,d=I,q=2,i=%d"):format(s.id))
-  if s.passthrough then tmux_passthrough(s.passthrough) end
+  if s.clients then
+    s.clients:stop()
+    s.clients:close()
+  end
+  if s.restore_passthrough then s.restore_passthrough() end
   if vim.api.nvim_win_is_valid(s.win) and #vim.api.nvim_list_wins() > 1 then vim.api.nvim_win_close(s.win, true) end
   if vim.api.nvim_buf_is_valid(s.buf) then pcall(vim.api.nvim_buf_delete, s.buf, { force = true }) end
 end
@@ -322,7 +388,7 @@ function M.open()
     id = id,
     cols = 0,
     rows = 0,
-    passthrough = tmux_passthrough "all",
+    restore_passthrough = tmux_passthrough_all(),
     augroup = vim.api.nvim_create_augroup("md_pane", { clear = true }),
   }
 
@@ -354,6 +420,7 @@ function M.open()
   vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, { group = group, callback = fit })
   -- A newly attached terminal has never received the image; see the header.
   vim.api.nvim_create_autocmd("FocusGained", { group = group, callback = send_frame })
+  if vim.env.TMUX and vim.env.TMUX_PANE then state.clients = watch_clients(send_frame) end
   vim.api.nvim_create_autocmd("ColorScheme", {
     group = group,
     callback = function() vim.api.nvim_set_hl(0, HL, { fg = ("#%06x"):format(id) }) end,
