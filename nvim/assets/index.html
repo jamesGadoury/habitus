@@ -20,8 +20,17 @@
       no SRI and no CSP, into a page that renders local files and holds the
       preview session token. Here every one of them is served from ./vendor at a
       pinned, checksummed version (see vendor/manifest.txt), and the CSP below
-      makes that structural rather than merely intended: connect-src 'self'
-      means nothing in this page can reach the network at all.
+      makes that structural rather than merely intended: fetches, images and
+      frames can only reach the preview server itself.
+
+      CSP does not govern WebRTC, so a script could still send data out over
+      it. script-src therefore allows only the one inline module below, by
+      hash, never 'unsafe-inline': with allow_html on, a previewed file's raw
+      HTML (an <img onerror=...>, say) would otherwise run as script, able to
+      read the session token and open a WebRTC connection. Any edit to that
+      module changes its hash, and a stale hash blanks the preview with a CSP
+      error in the console. Regenerate the hash from this file with:
+        python3 -c 'import re,hashlib,base64,sys; s=re.search(r"<script type=[\x22]module[\x22]>(.*?)</script>", open(sys.argv[1]).read(), re.S).group(1); print(base64.b64encode(hashlib.sha256(s.encode()).digest()).decode())' index.html
 
       Presentation is NOT changed here -- the Catppuccin theme is a separate
       file inlined by the plugin's `custom_css` option, so restyling never
@@ -32,7 +41,7 @@
     -->
     <meta http-equiv="Content-Security-Policy" content="
         default-src 'self';
-        script-src 'self' 'unsafe-inline';
+        script-src 'self' 'sha256-MfWSBTnDAa7pLi5aDe3PL04W9o/+PMnfL46LwZcO9/o=';
         style-src 'self' 'unsafe-inline';
         img-src 'self' data: blob:;
         font-src 'self';
