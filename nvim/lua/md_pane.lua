@@ -259,6 +259,14 @@ local function helper_send(msg)
   if state and state.job then pcall(vim.fn.chansend, state.job, vim.json.encode(msg) .. "\n") end
 end
 
+--- The image's size in pixels and the width of one cell, which is what the
+--- helper scales the page's text to.
+---@return { width: integer, height: integer, cell: integer }
+local function pixel_size()
+  local cw, ch = cell_size()
+  return { width = state.cols * cw, height = state.rows * ch, cell = cw }
+end
+
 --- Size the image to the window; tell the helper when that changed.
 local function fit()
   if not (state and vim.api.nvim_win_is_valid(state.win)) then return end
@@ -267,8 +275,7 @@ local function fit()
   if cols == state.cols and rows == state.rows then return end
   state.cols, state.rows = cols, rows
   fill_placeholders()
-  local cw, ch = cell_size()
-  helper_send { cmd = "resize", width = cols * cw, height = rows * ch }
+  helper_send(vim.tbl_extend("error", { cmd = "resize" }, pixel_size()))
 end
 
 -- Lifecycle -------------------------------------------------------------------
@@ -413,8 +420,7 @@ function M.open()
   end
 
   fit()
-  local cw, ch = cell_size()
-  helper_send { cmd = "open", url = url, width = state.cols * cw, height = state.rows * ch }
+  helper_send(vim.tbl_extend("error", { cmd = "open", url = url }, pixel_size()))
 
   local group = state.augroup
   vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, { group = group, callback = fit })
