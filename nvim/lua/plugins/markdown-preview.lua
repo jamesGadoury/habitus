@@ -115,8 +115,12 @@ end
 --- on_start fires on both paths and, crucially, *after* the lock is written, so
 --- the lock's pid says which one we are. The primary is left alone: it opens its
 --- own tab 200ms later and doing it here too would just double the tab.
+---
+--- Honours `open_browser` the way the plugin's own primary path does: it is
+--- off over ssh, and lua/md_pane.lua clears it while starting the split view.
 ---@param url string
 local function open_tab_if_orphaned(url)
+  if not require("markdown_preview").config.open_browser then return end
   local ok, lock = pcall(require, "markdown_preview.lock")
   local data = ok and lock.read()
   -- No lock (multi mode) or our own pid: the plugin handles the browser.
@@ -180,9 +184,18 @@ return {
     -- Match the terminal rather than the desktop light/dark preference. The
     -- in-page header toggle still flips it per session.
     default_theme = "dark",
-    -- Fires on both the primary and the secondary start path; see the function
-    -- for why only the secondary needs anything doing.
-    hooks = { on_start = open_tab_if_orphaned },
+    -- Over ssh there is no local browser to open; <Leader>Mv shows the preview
+    -- in a split instead (lua/md_pane.lua).
+    open_browser = vim.env.SSH_CONNECTION == nil,
+    -- Fires on both the primary and the secondary start path. The split view
+    -- needs the URL either way; see open_tab_if_orphaned for why only the
+    -- secondary path needs a tab opening.
+    hooks = {
+      on_start = function(url)
+        require("md_pane").set_url(url)
+        open_tab_if_orphaned(url)
+      end,
+    },
     -- `browser` deliberately left nil -> xdg-open -> the desktop default. The
     -- plugin does not consult $BROWSER, and xdg-open resolves to firefox here
     -- anyway, so naming it would buy determinism at the cost of portability.
@@ -222,7 +235,17 @@ return {
         -- retargets the existing tab every time after, so it never opens a
         -- second window.
         maps.n[prefix .. "p"] = { "<Cmd>MarkdownPreview<CR>", desc = "Preview (open or retarget)" }
-        maps.n[prefix .. "s"] = { "<Cmd>MarkdownPreviewStop<CR>", desc = "Stop preview" }
+        -- Rendered by headless Chrome into a split, for ssh and tmux sessions
+        -- with no browser at hand; see lua/md_pane.lua.
+        maps.n[prefix .. "v"] = { function() require("md_pane").toggle() end, desc = "Preview in split (toggle)" }
+        -- The split renders the server's page, so it goes when the server does.
+        maps.n[prefix .. "s"] = {
+          function()
+            require("md_pane").close()
+            vim.cmd.MarkdownPreviewStop()
+          end,
+          desc = "Stop preview",
+        }
         -- For what auto-refresh misses: an included image changing on disk, or
         -- a stylesheet edit (which needs a stop/start, see overwrite_index_on_start).
         maps.n[prefix .. "r"] = { "<Cmd>MarkdownPreviewRefresh<CR>", desc = "Refresh preview" }

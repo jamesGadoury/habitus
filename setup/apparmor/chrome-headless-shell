@@ -1,0 +1,11 @@
+# Lets headless Chrome create the user namespaces its sandbox needs on hosts
+# that restrict them (kernel.apparmor_restrict_unprivileged_userns=1, the
+# default from Ubuntu 23.10). Installed by setup/install-chrome-headless.sh.
+# The grant follows the path, so the binary there must be root-owned.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile chrome-headless-shell /opt/chrome-headless-shell/chrome-headless-shell flags=(unconfined) {
+  userns,
+  include if exists <local/chrome-headless-shell>
+}
