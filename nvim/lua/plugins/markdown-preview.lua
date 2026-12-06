@@ -1,10 +1,9 @@
--- Browser markdown preview, replacing iamcco/markdown-preview.nvim.
+-- Browser markdown preview with selimacerbas/markdown-preview.nvim: pure Lua
+-- -- no node, no npm, no build step -- drawing with mermaid 11.x.
 --
--- Why the swap: iamcco's preview page is a prebuilt Nuxt bundle pinned to
--- mermaid 10.2.3, so nothing from sankey-beta (10.3) onward renders, and the
--- version cannot be changed without rebuilding the app. Upstream has had no
--- real commit since Oct 2023. This plugin is pure Lua -- no node, no npm, no
--- build step -- and draws with mermaid 11.x.
+-- Not iamcco/markdown-preview.nvim: its preview page is a prebuilt Nuxt bundle
+-- pinned to mermaid 10.2.3, so nothing from sankey-beta (10.3) onward renders,
+-- and the version cannot be changed without rebuilding the app.
 --
 -- Two behaviours that are on by default and so not restated in `opts`:
 --   * scroll_sync         -- the page follows the cursor line
@@ -12,13 +11,11 @@
 --                            debounced, diffed into the DOM with morphdom, so
 --                            there is no flicker and no scroll jump.
 --
--- Note the astrocommunity markdown-preview-nvim import had to be dropped from
--- community.lua for this to work at all: lazy keys plugins by the last path
--- segment, so both repos collapse onto the name "markdown-preview.nvim" and the
--- community fragment's build step would run iamcco's node installer inside this
--- plugin's checkout. The explicit `name` below now breaks that collision on its
--- own, but the import stays out regardless -- it would still pull in iamcco's
--- plugin for nothing.
+-- Keep astrocommunity's markdown-preview-nvim pack out of community.lua: it
+-- would pull in iamcco's plugin for nothing. lazy keys plugins by the last
+-- path segment, so without the explicit `name` below both repos would also
+-- collapse onto "markdown-preview.nvim", and the pack's build step would run
+-- iamcco's node installer inside this plugin's checkout.
 
 --- Read a file whole, or nil if it is not there.
 ---@param path string
@@ -197,8 +194,8 @@ return {
       end,
     },
     -- `browser` deliberately left nil -> xdg-open -> the desktop default. The
-    -- plugin does not consult $BROWSER, and xdg-open resolves to firefox here
-    -- anyway, so naming it would buy determinism at the cost of portability.
+    -- plugin does not consult $BROWSER, and naming a browser here would buy
+    -- determinism at the cost of portability.
     --
     -- `host` deliberately left at 127.0.0.1. On a non-loopback bind the
     -- token-gated asset route will serve any file at or below the previewed
@@ -218,8 +215,8 @@ return {
       "AstroNvim/astroui",
       optional = true,
       ---@type AstroUIOpts
-      -- The <Leader>M group icon came from the astrocommunity pack dropped in
-      -- community.lua; astroui ships no Markdown icon of its own.
+      -- astroui ships no Markdown icon of its own, and the astrocommunity pack
+      -- that defines one is not imported (see the top of this file).
       opts = { icons = { Markdown = "" } },
     },
     {
@@ -249,10 +246,9 @@ return {
         -- For what auto-refresh misses: an included image changing on disk, or
         -- a stylesheet edit (which needs a stop/start, see overwrite_index_on_start).
         maps.n[prefix .. "r"] = { "<Cmd>MarkdownPreviewRefresh<CR>", desc = "Refresh preview" }
-        -- <Leader>Mt (toggle) is retired: this plugin has no toggle command, and
-        -- faking one would mean reading a private field on a young plugin.
-        -- <Leader>Mp subsumes it now that re-running retargets rather than
-        -- duplicating.
+        -- No <Leader>Mt toggle: the plugin has no toggle command, and faking
+        -- one would mean reading a private field of it. <Leader>Mp covers the
+        -- need, since re-running retargets rather than duplicating.
       end,
     },
   },
