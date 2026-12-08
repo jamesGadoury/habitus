@@ -296,6 +296,35 @@ function M.close()
   if vim.api.nvim_buf_is_valid(s.buf) then pcall(vim.api.nvim_buf_delete, s.buf, { force = true }) end
 end
 
+--- Windows that leave nothing to work in when they are all that is left
+--- beside the preview: the file tree and the outline.
+local SIDEBARS = { ["neo-tree"] = true, aerial = true }
+
+--- Is `win` an ordinary window, as opposed to a float or a sidebar?
+---@param win integer
+---@return boolean
+local function is_working_window(win)
+  if vim.api.nvim_win_get_config(win).relative ~= "" then return false end
+  return not SIDEBARS[vim.bo[vim.api.nvim_win_get_buf(win)].filetype]
+end
+
+--- Leave when the preview has outlived every window it sat beside, so that
+--- quitting the last of them does not strand it as a window to quit again.
+--- Closes the preview's tab page, or Neovim if that is the only one; `confirm`
+--- asks about unsaved buffers that are no longer in any window.
+local function leave_if_alone()
+  if not (state and vim.api.nvim_win_is_valid(state.win)) then return end
+  local tab = vim.api.nvim_win_get_tabpage(state.win)
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+    if win ~= state.win and is_working_window(win) then return end
+  end
+  if #vim.api.nvim_list_tabpages() > 1 then
+    vim.cmd.tabclose(vim.api.nvim_tabpage_get_number(tab))
+  else
+    vim.cmd "confirm qall"
+  end
+end
+
 local function on_helper_line(line)
   local ok, ev = pcall(vim.json.decode, line)
   if not (ok and type(ev) == "table" and state) then return end
@@ -433,8 +462,17 @@ function M.open()
   })
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
-    pattern = tostring(win),
-    callback = function() vim.schedule(M.close) end,
+    callback = function(args)
+      local closing = tonumber(args.match)
+      if closing == win then
+        vim.schedule(M.close)
+      elseif closing and vim.api.nvim_win_is_valid(closing) and is_working_window(closing) then
+        -- Only a working window going can leave the preview alone, and only
+        -- its going is acted on: were every closing float to count, declining
+        -- the `confirm` would bring the question back with the next popup.
+        vim.schedule(leave_if_alone)
+      end
+    end,
   })
   vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = M.close })
 end
